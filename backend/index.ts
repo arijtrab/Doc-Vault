@@ -11,6 +11,9 @@ import { loadMasterKey } from '../security/runtimeKeys.js';
 const masterKey = loadMasterKey();
 
 const app = express();
+// DV-11 fix: trust exactly one proxy hop (NGINX, which overwrites X-Forwarded-For); req.ip is then the real client.
+// Safe only because the API is not published: clients can reach it through NGINX alone.
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3001;
 const HOST = process.env.HOST || '127.0.0.1';
 const containerLab = process.env.DOCVAULT_DOCKER_LAB === 'true';

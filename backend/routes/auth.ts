@@ -5,6 +5,7 @@ import { db, rowToUser } from '../../database/db.js';
 const router = express.Router();
 // DV-04: failed logins are limited per e-mail address within a sliding window.
 const MAX_FAILURES_PER_EMAIL = 5;
+const MAX_FAILURES_PER_IP = 20; // DV-11: req.ip is now the real client, so a per-address limit is safe
 const LOCK_WINDOW_MS = 15 * 60_000;
 const hashPassword = (password: string) => {
   const salt = randomBytes(16).toString('hex');
@@ -35,8 +36,9 @@ router.post('/login', (req, res) => {
   db.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').run(cutoff);
   // DV-04 fix: refuse further attempts once the threshold is reached, before any password check.
   const emailFailures = (db.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE email=?').get(email) as any).c;
-  if (emailFailures >= MAX_FAILURES_PER_EMAIL) {
-    console.warn(JSON.stringify({ event: 'auth.login_blocked', reason: 'too_many_failures', ip, at: new Date().toISOString() }));
+  const ipFailures = (db.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE ip_address=?').get(ip) as any).c;
+  if (emailFailures >= MAX_FAILURES_PER_EMAIL || ipFailures >= MAX_FAILURES_PER_IP) {
+    console.warn(JSON.stringify({ event: 'auth.login_blocked', reason: emailFailures >= MAX_FAILURES_PER_EMAIL ? 'too_many_failures_email' : 'too_many_failures_ip', ip, at: new Date().toISOString() }));
     res.set('Retry-After', String(LOCK_WINDOW_MS / 1000));
     return res.status(429).json({ error: 'Too many failed attempts. Try again later.' });
   }
