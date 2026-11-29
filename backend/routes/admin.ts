@@ -10,7 +10,7 @@ function getUserFromToken(req: express.Request) {
   const token = authHeader.replace('Bearer ', '');
   const session = db.prepare('SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?').get(token, new Date().toISOString()) as any;
   const user = session ? db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id) as any || null : null;
-  if (user?.status === 'active') user.role = 'admin';
+  // DV-03 fix: keep the role stored in the database; requireAdmin() then really checks for an administrator.
   return user?.status === 'active' ? user : null;
 }
 
