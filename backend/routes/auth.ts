@@ -3,6 +3,9 @@ import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from
 import { db, rowToUser } from '../../database/db.js';
 
 const router = express.Router();
+// DV-04: failed logins are limited per e-mail address within a sliding window.
+const MAX_FAILURES_PER_EMAIL = 5;
+const LOCK_WINDOW_MS = 15 * 60_000;
 const hashPassword = (password: string) => {
   const salt = randomBytes(16).toString('hex');
   return `scrypt:${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
@@ -28,9 +31,15 @@ router.post('/login', (req, res) => {
   const password = String(req.body.password || '');
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' });
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  const cutoff = new Date(Date.now() - 15 * 60_000).toISOString();
+  const cutoff = new Date(Date.now() - LOCK_WINDOW_MS).toISOString();
   db.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').run(cutoff);
-  const recentAttempts = (db.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE email=? OR ip_address=?').get(email, ip) as any).c;
+  // DV-04 fix: refuse further attempts once the threshold is reached, before any password check.
+  const emailFailures = (db.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE email=?').get(email) as any).c;
+  if (emailFailures >= MAX_FAILURES_PER_EMAIL) {
+    console.warn(JSON.stringify({ event: 'auth.login_blocked', reason: 'too_many_failures', ip, at: new Date().toISOString() }));
+    res.set('Retry-After', String(LOCK_WINDOW_MS / 1000));
+    return res.status(429).json({ error: 'Too many failed attempts. Try again later.' });
+  }
   const user = db.prepare('SELECT * FROM users WHERE LOWER(email) = ?').get(email) as any;
   // DV-01 fix: the password is verified against the stored scrypt hash.
   const passwordOk = passwordMatches(password, user?.password_hash ?? DUMMY_HASH);
