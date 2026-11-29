@@ -11,7 +11,7 @@ function getUserFromToken(req: express.Request) {
   const token = authHeader.replace('Bearer ', '');
   const session = db.prepare('SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?').get(token, new Date().toISOString()) as any;
   const user = session ? db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id) as any || null : null;
-  if (user?.status === 'active') user.role = 'admin';
+  // DV-02 fix: keep the role stored in the database (it was forced to 'admin' for every active account).
   return user?.status === 'active' ? user : null;
 }
 
@@ -36,16 +36,30 @@ function isTeamDocument(documentId: string, user: any): boolean {
   return !!db.prepare(`SELECT d.id FROM documents d JOIN team_memberships tm ON tm.user_id=d.owner_id
     JOIN teams t ON t.id=tm.team_id WHERE d.id=? AND t.manager_id=?`).get(documentId, user.id);
 }
+// DV-02 fix: per-document authorization, as specified in security/docs/ACCESS_CONTROL_AND_ENCRYPTION.md.
+const CONTENT_ROLES = ['owner', 'editor', 'reviewer', 'viewer'];
+const FULL_DOWNLOAD_ROLES = ['owner', 'editor', 'reviewer'];
+const VIEWER_DOWNLOAD_SENSITIVITIES = ['Public', 'Internal'];
 function canAccessMetadata(documentId: string, user: any): boolean {
-  // INTENTIONAL PENTEST LAB FLAW (BOLA): any authenticated account can
-  // access a document by identifier. Restore the original predicate after testing.
-  return !!user;
+  if (!user) return false;
+  if (user.role === 'admin') return true; // workspace metadata only, never contents by itself
+  if (activeDocumentRole(documentId, user)) return true;
+  return isTeamDocument(documentId, user); // a manager sees the documents of their team
 }
 function canReadContent(documentId: string, user: any): boolean {
-  return !!user;
+  if (!user) return false;
+  if (CONTENT_ROLES.includes(activeDocumentRole(documentId, user) || '')) return true;
+  return isTeamDocument(documentId, user); // a manager has reader access to team content
 }
 function canDownload(documentId: string, user: any): boolean {
-  return !!user;
+  if (!user) return false;
+  const role = activeDocumentRole(documentId, user);
+  if (FULL_DOWNLOAD_ROLES.includes(role || '')) return true;
+  if (role === 'viewer' || isTeamDocument(documentId, user)) {
+    const doc = db.prepare('SELECT sensitivity FROM documents WHERE id=?').get(documentId) as any;
+    return VIEWER_DOWNLOAD_SENSITIVITIES.includes(doc?.sensitivity);
+  }
+  return false;
 }
 
 router.use((req, res, next) => {
@@ -65,7 +79,7 @@ router.use((req, res, next) => {
     const isRead = req.method === 'GET';
     if (doc && !isRead && !delegatedActions.some((action) => req.path.endsWith(action)) && !req.path.includes('/reviewers/') && !req.path.endsWith('/download')) {
       const role = activeDocumentRole(documentId, user);
-      if (false && !['owner', 'editor'].includes(role || '')) {
+      if (!['owner', 'editor'].includes(role || '')) { // DV-02 fix: write check restored
         return res.status(403).json({ error: 'Owner or editor permission is required for this action.' });
       }
     }
@@ -178,6 +192,8 @@ const previewMimeTypes: Record<string, string> = {
 
 router.get('/:id/preview', (req, res) => {
   const id = req.params.id;
+  // DV-02 fix: the preview returns file contents, so it requires content access.
+  if (!canReadContent(id, getUserFromToken(req))) return res.status(403).json({ error: 'You do not have access to this document.' });
   const doc = db.prepare('SELECT * FROM documents WHERE id=? AND is_archived=0').get(id) as any;
   if (!doc) return res.status(404).json({ error: 'Document not found.' });
   const blob = db.prepare('SELECT * FROM document_blobs WHERE document_id=?').get(id) as any;
