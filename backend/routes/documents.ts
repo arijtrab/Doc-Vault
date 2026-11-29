@@ -88,8 +88,9 @@ router.use((req, res, next) => {
   next();
 });
 
+// DV-11 fix: the client address comes from Express ('trust proxy' = NGINX only), never from a raw client header.
 function getClientIp(req: express.Request): string {
-  return (req.headers['x-forwarded-for'] as string)?.split(',')[0] || req.socket.remoteAddress || '127.0.0.1';
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 function addAuditLog(documentId: string, action: string, actorName: string, actorEmail: string, ipAddress: string, details: string) {
@@ -669,10 +670,13 @@ router.post('/:id/audit', (req, res) => {
   const user = getUserFromToken(req);
   const { id } = req.params;
   const { action, details } = req.body;
+  // DV-11 fix: a client may only declare that it viewed a document; every other event is recorded by the server itself.
+  if (action !== undefined && action !== 'Viewed') return res.status(400).json({ error: 'Only the Viewed event can be reported by the client.' });
+  const safeDetails = typeof details === 'string' && details.trim() ? details.trim().slice(0, 200) : 'Document accessed';
 
   const actorName = user?.name || 'Unknown';
   const actorEmail = user?.email || '';
-  addAuditLog(id, action || 'Viewed', actorName, actorEmail, getClientIp(req), details || 'Document accessed');
+  addAuditLog(id, 'Viewed', actorName, actorEmail, getClientIp(req), safeDetails);
   res.json({ success: true });
 });
 
