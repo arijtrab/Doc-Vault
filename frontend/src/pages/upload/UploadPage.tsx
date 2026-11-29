@@ -61,7 +61,11 @@ export const UploadPage: React.FC = () => {
 
     const validFiles = Array.from(files).filter((file) => {
       const extension = file.name.split('.').pop()?.toLowerCase() || '';
-      // INTENTIONAL PENTEST LAB FLAW: client-side extension validation is disabled.
+      // DV-08 fix: same allowlist as the server (convenience only; the server enforces it).
+      if (!['pdf', 'docx', 'xlsx', 'pptx', 'png', 'jpg', 'jpeg', 'zip', 'txt'].includes(extension)) {
+        addToast('error', 'File type not allowed', `${file.name}: only PDF, Word, Excel, PowerPoint, PNG, JPG, ZIP and TXT files are accepted.`);
+        return false;
+      }
       if (file.size > 50 * 1024 * 1024) {
         addToast('error', 'File too large', `${file.name} exceeds the 50 MB limit.`);
         return false;
@@ -130,7 +134,8 @@ export const UploadPage: React.FC = () => {
       const fileContentBase64 = btoa(binaryFile);
 
       // Step 4: Vaulted in state
-      const ext = (staged.file.name.split('.').pop()?.toLowerCase() || 'txt') as FileType;
+      const rawExt = staged.file.name.split('.').pop()?.toLowerCase() || 'txt';
+      const ext = (rawExt === 'jpeg' ? 'jpg' : rawExt) as FileType; // DV-08: .jpeg is sent as jpg, as the server expects
       const validFileType: FileType = ['pdf', 'docx', 'xlsx', 'pptx', 'png', 'jpg', 'zip', 'txt'].includes(ext)
         ? (ext as FileType)
         : 'txt';

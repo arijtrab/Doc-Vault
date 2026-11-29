@@ -89,6 +89,30 @@ router.use((req, res, next) => {
 });
 
 // DV-11 fix: the client address comes from Express ('trust proxy' = NGINX only), never from a raw client header.
+// DV-08 fix: server-side allowlist. The extension, the declared type and the file's first bytes must all agree.
+const startsWith = (bytes: Buffer, signature: number[]) => signature.every((byte, i) => bytes[i] === byte);
+const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04]; // docx, xlsx and pptx are ZIP containers
+const ALLOWED_FILE_TYPES: Record<string, (bytes: Buffer) => boolean> = {
+  pdf: (b) => startsWith(b, [0x25, 0x50, 0x44, 0x46, 0x2d]), // %PDF-
+  png: (b) => startsWith(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  jpg: (b) => startsWith(b, [0xff, 0xd8, 0xff]),
+  docx: (b) => startsWith(b, ZIP_SIGNATURE),
+  xlsx: (b) => startsWith(b, ZIP_SIGNATURE),
+  pptx: (b) => startsWith(b, ZIP_SIGNATURE),
+  zip: (b) => startsWith(b, ZIP_SIGNATURE),
+  // Plain text: no NUL byte and no executable header (MZ = Windows, 0x7f ELF = Linux).
+  txt: (b) => !b.subarray(0, 8192).includes(0) && !startsWith(b, [0x4d, 0x5a]) && !startsWith(b, [0x7f, 0x45, 0x4c, 0x46]),
+};
+function fileTypeError(originalFileName: string, declaredType: unknown, bytes: Buffer): string | null {
+  const raw = originalFileName.split('.').pop()?.toLowerCase() || '';
+  const extension = raw === 'jpeg' ? 'jpg' : raw;
+  const check = ALLOWED_FILE_TYPES[extension];
+  if (!originalFileName.includes('.') || !check) return `File type .${raw} is not allowed.`;
+  if (String(declaredType).toLowerCase() !== extension) return 'Declared file type does not match the file name.';
+  if (!check(bytes)) return 'File content does not match its extension.';
+  return null;
+}
+
 function getClientIp(req: express.Request): string {
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
@@ -245,7 +269,6 @@ router.post('/', (req, res) => {
     return res.status(400).json({ error: 'Required document metadata is missing.' });
   }
   if (body.title.trim().length > 240 || body.originalFileName.length > 255 || !Number.isInteger(body.fileSizeBytes) || body.fileSizeBytes <= 0) return res.status(400).json({ error: 'Document metadata exceeds allowed limits.' });
-  // INTENTIONAL PENTEST LAB FLAW: no server-side file type allowlist.
   if (!['Public', 'Internal', 'Confidential', 'Restricted'].includes(body.sensitivity)) return res.status(400).json({ error: 'Invalid document sensitivity.' });
   const categories = ['Legal & Contracts', 'Financial & Tax', 'Security & Compliance', 'Human Resources', 'Engineering & Tech', 'Marketing & Sales', 'Operations'];
   if (!categories.includes(body.category)) return res.status(400).json({ error: 'Invalid document category.' });
@@ -254,6 +277,8 @@ router.post('/', (req, res) => {
   if (!body.fileContentBase64) return res.status(400).json({ error: 'File content is required.' });
   const fileBytes = Buffer.from(body.fileContentBase64, 'base64');
   if (fileBytes.length !== body.fileSizeBytes) return res.status(400).json({ error: 'File content size does not match metadata.' });
+  const typeError = fileTypeError(body.originalFileName, body.fileType, fileBytes);
+  if (typeError) return res.status(415).json({ error: typeError });
   const actualHash = createHash('sha256').update(fileBytes).digest('hex');
   if (body.sha256Hash && body.sha256Hash !== actualHash) return res.status(400).json({ error: 'File integrity check failed.' });
   const encrypted = encryptDocument(fileBytes);
