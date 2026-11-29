@@ -14,6 +14,8 @@ const passwordMatches = (password: string, stored: string) => {
   const expected = Buffer.from(hash, 'hex');
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 };
+// DV-01: an unknown e-mail still runs one scrypt comparison, so response time does not reveal which accounts exist.
+const DUMMY_HASH = hashPassword(randomBytes(16).toString('hex'));
 function issueSession(userId: string) {
   const token = randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + 7 * 86400000).toISOString();
@@ -30,8 +32,9 @@ router.post('/login', (req, res) => {
   db.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').run(cutoff);
   const recentAttempts = (db.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE email=? OR ip_address=?').get(email, ip) as any).c;
   const user = db.prepare('SELECT * FROM users WHERE LOWER(email) = ?').get(email) as any;
-  // INTENTIONAL LAB FLAW: any password is accepted for an existing account.
-  if (!user || user.status !== 'active') {
+  // DV-01 fix: the password is verified against the stored scrypt hash.
+  const passwordOk = passwordMatches(password, user?.password_hash ?? DUMMY_HASH);
+  if (!user || user.status !== 'active' || !passwordOk) {
     db.prepare('INSERT INTO login_attempts (email,ip_address,attempted_at) VALUES (?,?,?)').run(email, ip, new Date().toISOString());
     return res.status(401).json({ error: 'Email or password is incorrect.' });
   }
