@@ -1,0 +1,97 @@
+# 4.6 : scan dynamique AUTHENTIFIÉ de DocVault avec le framework d'automatisation de ZAP.
+# Lancé par zap/scan-authentifie.sh (local) et par la CI après le déploiement.
+# Variables fournies par le script : TARGET (URL de l'instance), DOCVAULT_TOKEN (jeton d'un
+# compte de test jetable), DOC_ID (document de test). Aucune valeur n'est écrite dans ce fichier.
+env:
+  contexts:
+    - name: docvault
+      urls:
+        - ${TARGET}
+      includePaths:
+        - ${TARGET}.*
+      excludePaths:
+        # Pas d'attaque sur l'authentification : la limitation à 5 échecs (DV-04 corrigée)
+        # bloquerait le scan, et on ne veut pas déconnecter le compte de test.
+        - ${TARGET}/api/v1/auth/.*
+        # Pas de requêtes destructrices pendant le scan actif.
+        - .*/permanent.*
+        - .*/batch-delete.*
+  parameters:
+    failOnError: true
+    failOnWarning: false  # les avertissements (dont un code de réponse inattendu) sont affichés par le script
+    progressToStdout: true
+
+jobs:
+  # Authentification : ajoute "Authorization: Bearer <jeton>" à TOUTES les requêtes de ZAP.
+  - type: replacer
+    parameters:
+      deleteAllRules: true
+    rules:
+      - description: Jeton de session du compte de test
+        url: ""
+        matchType: req_header
+        matchString: Authorization
+        matchRegex: false
+        replacementString: Bearer ${DOCVAULT_TOKEN}
+
+  # Point d'entrée de l'API : ZAP ne peut pas la découvrir en explorant une application React,
+  # on lui donne donc les routes à tester (lecture uniquement).
+  - type: requestor
+    requests:
+      # Preuve que le scan est AUTHENTIFIÉ : sans jeton valide, /auth/me répond 401 et ZAP affiche un avertissement.
+      - url: ${TARGET}/api/v1/auth/me
+        method: GET
+        responseCode: 200
+      - url: ${TARGET}/
+        method: GET
+      - url: ${TARGET}/api/health
+        method: GET
+      # "zap" termine le titre du document de test ("Rapport ZAP") : une injection booléenne
+      # du type  zap' AND 1=1 --  renvoie alors le document, et  zap' AND 1=2 --  ne renvoie rien.
+      # Avec un mot au milieu du titre, les deux réponses seraient vides et ZAP ne verrait rien.
+      - url: ${TARGET}/api/v1/documents?query=zap
+        method: GET
+        responseCode: 200
+      - url: ${TARGET}/api/v1/documents?category=Operations&query=zap
+        method: GET
+      - url: ${TARGET}/api/v1/documents/${DOC_ID}
+        method: GET
+        responseCode: 200
+      - url: ${TARGET}/api/v1/documents/${DOC_ID}/comments
+        method: GET
+      - url: ${TARGET}/api/v1/documents/trash
+        method: GET
+
+  - type: spider
+    parameters:
+      context: docvault
+      maxDuration: 2
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  - type: activeScan
+    parameters:
+      context: docvault
+      maxScanDurationInMins: 15
+      maxRuleDurationInMins: 4
+      threadPerHost: 2
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk/out
+      reportFile: zap-report.json
+    risks: [high, medium, low, info]
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk/out
+      reportFile: zap-report.html
+      reportTitle: DocVault - scan ZAP authentifié
+    risks: [high, medium, low, info]
