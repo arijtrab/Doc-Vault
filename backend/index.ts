@@ -6,6 +6,8 @@ import documentRoutes from './routes/documents.js';
 import adminRoutes from './routes/admin.js';
 import { db } from '../database/db.js';
 import { loadMasterKey } from '../security/runtimeKeys.js';
+import { errorHandler, metricsHandler, observability } from './observability/middleware.js';
+import { logger } from './observability/logger.js';
 
 // 4.4: the master key is supplied at runtime (mounted secret file); startup fails without it.
 const masterKey = loadMasterKey();
@@ -25,6 +27,8 @@ if (!['127.0.0.1', '::1', 'localhost'].includes(HOST) && !(containerLab && HOST 
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '70mb' }));
 app.use(express.urlencoded({ extended: true }));
+// 4.7: correlation id + JSON access log + security events + metrics (observes the routes, does not change them).
+app.use(observability());
 
 // API Routes
 app.use('/api/v1/auth', authRoutes);
@@ -41,12 +45,21 @@ app.get('/api/health', (_req, res) => {
   }
 });
 
+// 4.7: Prometheus scrape endpoint. NGINX only relays /api/, so this path is reachable from the internal network only.
+app.get('/metrics', metricsHandler);
+
+// 4.7: last handler — full error in the JSON log, generic message to the client.
+app.use(errorHandler);
+
 // Start server
 app.listen(PORT, HOST, () => {
-  console.log(`\n🛡️  DocVault API Server running on http://localhost:${PORT}`);
-  console.log(`📊 Database: SQLite (${process.env.DOCVAULT_DB_PATH || 'database/data/docvault.db'})`);
-  console.log(`🔑 Master key: version ${masterKey.version}, fingerprint ${masterKey.fingerprint} (value never logged)`);
-  console.log(`🔗 Health: http://localhost:${PORT}/api/health\n`);
+  logger.info('server.started', {
+    port: PORT,
+    database: process.env.DOCVAULT_DB_PATH || 'database/data/docvault.db',
+    // fingerprint only: the key value is never logged
+    key_version: masterKey.version,
+    key_fingerprint: masterKey.fingerprint,
+  });
 });
 
 export default app;

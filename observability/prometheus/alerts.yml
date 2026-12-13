@@ -1,0 +1,62 @@
+# 4.7 — Règles de détection. Chaque alerte renvoie à son scénario dans INCIDENT-RESPONSE.md.
+# Seuils justifiés dans INCIDENT-RESPONSE.md (section « Règles de détection »).
+groups:
+  - name: docvault-securite
+    rules:
+      - alert: DocVaultForceBrute
+        # 5 échecs en 2 min = le seuil de blocage de l'application (DV-04) ; un seul 429 suffit à prouver
+        # que le seuil a été atteint.
+        expr: |
+          increase(docvault_auth_login_failures_total[2m]) >= 5
+          or increase(docvault_auth_login_blocked_total[2m]) >= 1
+        labels:
+          severity: critical
+          attack: brute_force
+        annotations:
+          summary: "Force brute sur la connexion DocVault"
+          description: "{{ printf `%.0f` $value }} événement(s) d'échec ou de blocage de connexion en 2 minutes."
+          runbook: "INCIDENT-RESPONSE.md#scenario-a--force-brute-sur-la-connexion"
+
+      - alert: DocVaultInjectionSQL
+        # Aucune requête légitime ne contient de tautologie SQL : une seule occurrence suffit.
+        expr: increase(docvault_security_injection_attempts_total{type="sqli"}[5m]) > 0
+        labels:
+          severity: critical
+          attack: sql_injection
+        annotations:
+          summary: "Tentative d'injection SQL détectée"
+          description: "{{ printf `%.0f` $value }} entrée(s) correspondant à une signature d'injection SQL en 5 minutes."
+          runbook: "INCIDENT-RESPONSE.md#scenario-b--injection-sql"
+
+      - alert: DocVaultInjectionXSS
+        expr: increase(docvault_security_injection_attempts_total{type="xss"}[5m]) > 0
+        labels:
+          severity: warning
+          attack: xss
+        annotations:
+          summary: "Contenu de type script soumis (XSS possible)"
+          description: "{{ printf `%.0f` $value }} entrée(s) contenant une balise ou un attribut exécutable en 5 minutes."
+          runbook: "INCIDENT-RESPONSE.md#scenario-d--autres-signatures-xss-traversée-commande"
+
+      - alert: DocVaultAccesRefusesEnSerie
+        # Un utilisateur légitime reçoit rarement plus de quelques 403 ; 10 en 2 minutes = énumération
+        # d'identifiants de documents (tentative d'IDOR, cf. DV-02).
+        expr: increase(docvault_access_denied_total[2m]) >= 10
+        labels:
+          severity: warning
+          attack: access_enumeration
+        annotations:
+          summary: "Série d'accès refusés (énumération de documents)"
+          description: "{{ printf `%.0f` $value }} réponses 403 en 2 minutes."
+          runbook: "INCIDENT-RESPONSE.md#scenario-c--série-daccès-refusés"
+
+      - alert: DocVaultBackendInjoignable
+        expr: up{job="docvault-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          attack: none
+        annotations:
+          summary: "Le backend DocVault ne répond plus à la collecte"
+          description: "Prometheus n'arrive plus à lire /metrics depuis 1 minute (panne ou déni de service)."
+          runbook: "INCIDENT-RESPONSE.md#rétablir"

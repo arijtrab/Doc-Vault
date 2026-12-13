@@ -1,0 +1,4 @@
+# Scripts shell et configuration NGINX toujours en fins de ligne LF (sinon bash/NGINX échouent sous Windows).
+*.sh text eol=lf
+docker/nginx.conf text eol=lf
+observability/** text eol=lf
