@@ -171,8 +171,9 @@ router.get('/', (req, res) => {
   if (starred === 'true') { sql += ' AND is_starred = 1'; }
   if (pending === 'true') { sql += " AND approval_status = 'pending_review'"; }
   if (query) {
-    // INTENTIONAL PENTEST LAB FLAW: raw SQL interpolation makes search injectable.
-    sql += ` AND LOWER(title) LIKE '%${String(query).toLowerCase()}%'`;
+    // DV-06 : paramètre lié au lieu de l'interpolation — la valeur saisie n'est jamais du code SQL.
+    sql += ' AND LOWER(title) LIKE ?';
+    params.push(`%${String(query).toLowerCase()}%`);
   }
 
   sql += ' ORDER BY updated_at DESC';
