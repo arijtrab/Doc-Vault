@@ -39,6 +39,8 @@ Une exception n'est acceptée que si **les quatre conditions** sont remplies :
 
 **Exception en cours :** `libxml2` dans l'image frontend — l'image de base `nginx-unprivileged:1.30.8-alpine3.24` n'est pas encore republiée avec le correctif. Mesure appliquée : `apk upgrade --no-cache libxml2` dans `Dockerfile.frontend`. Échéance : retirer cette ligne et épingler le nouveau digest dès la publication de l'image corrigée, au plus tard le 27/12/2026.
 
+**Exception ajoutée le 13/12/2026 :** OpenSSL 3.5.9 (`libcrypto3`, `libssl3`, CVE-2026-107494 et CVE-2026-124709) et BusyBox 1.37.0-r31 (`busybox`, `busybox-binsh`, `ssl_client`, CVE-2026-140044) dans la même image de base, corrigés en 3.5.10-r0 et 1.37.0-r32. Même mesure : ces paquets sont ajoutés à la ligne `apk upgrade` de `Dockerfile.frontend`, même échéance. Côté backend, aucune exception : le digest de `gcr.io/distroless/nodejs22-debian13:nonroot` a été remplacé par une version reconstruite (glibc 2.41-12+deb13u6, OpenSSL 3.5.10), vérifiée par Trivy en local (0 HIGH/CRITICAL).
+
 ## 3. Failles volontaires du laboratoire
 
 La branche `main` contient volontairement les failles DV-01 à DV-11. Semgrep en détecte trois (DV-06 SQLi, DV-07 XSS, DV-09 CORS) : **le job SAST échoue donc sur `main` jusqu'à leur correction.** C'est le comportement attendu et la preuve que le contrôle fonctionne. Aucune exception n'est créée pour ces failles : elles sont corrigées, puis le pipeline redevient vert.
