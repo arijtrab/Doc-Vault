@@ -12,6 +12,7 @@
 | 3 | Dépendances | Trivy `0.76.2` (`fs`) | `package-lock.json`, `docker/backend-runtime/package-lock.json`, `bun.lock`, dépendances de dev incluses | CVE **HIGH ou CRITICAL** avec **correctif disponible** | Une CVE corrigible ne demande qu'une mise à jour : la bloquer ne paralyse pas l'équipe. Les dépendances de dev sont incluses car React et Vite finissent dans le bundle servi aux navigateurs. |
 | 4 | IaC | Trivy `0.76.2` (`config`) | Dockerfiles, puis manifestes Kubernetes (4.5) | mauvaise configuration **HIGH ou CRITICAL** | Ces niveaux couvrent l'exécution en root, les secrets dans les build-args/ENV, les privilèges excessifs : exactement ce que 4.1 et 4.5 interdisent. |
 | 5 | Images | Trivy `0.76.2` (`image`, vuln + secret) | Images backend et frontend construites dans le job | CVE **HIGH ou CRITICAL** avec **correctif disponible**, ou **un secret** dans l'image | Même logique que le contrôle 3, appliquée au système d'exploitation de l'image. |
+| 6 | DAST (4.6) | OWASP ZAP `stable` (framework d'automatisation, règles actives release + beta, version affichée dans le journal du job) | Instance déployée par Compose dans le job, scannée **authentifiée** (compte jetable, jeton `Bearer`) | au moins une alerte de risque **High** | High correspond aux failles exploitables confirmées par une requête réelle (injection SQL, CORS reflétant toute origine avec credentials). Les alertes Medium/Low (en-têtes, SRI) sont souvent liées à l'hébergement : elles restent dans le rapport et sont traitées comme DV-10, sans bloquer. |
 
 ### Pourquoi HIGH et pas seulement CRITICAL
 
@@ -20,6 +21,10 @@ Le 27/11/2026, l'image frontend contenait 6 CVE **HIGH** dans `libxml2`, dont pl
 ### Pourquoi ignorer les CVE sans correctif (`--ignore-unfixed`)
 
 Bloquer sur une CVE sans correctif arrêterait le pipeline sans qu'aucune action de l'équipe ne puisse le débloquer. Ces CVE ne sont pas oubliées : elles sont listées sans filtre dans un scan complet hebdomadaire et réexaminées (voir § 4).
+
+### Pourquoi le DAST tourne après les images
+
+Le cahier des charges impose un test dynamique contre une instance vivante. Le job `dast` attend donc la fin du job `image`, déploie l'application dans le runner (environnement dédié, détruit à la fin du job), puis lance ZAP. Une image refusée par Trivy n'est jamais déployée ni scannée.
 
 ## 2. Exceptions tolérées
 
