@@ -50,7 +50,8 @@ HOSTDIR=$(cd "$OUT" && (pwd -W 2>/dev/null || pwd))
 # -addoninstall ascanrulesBeta : règles actives "beta" de ZAP, dont CORS (40040) et SQLite (40024),
 # absentes de l'image par défaut. La sortie console est gardée (sans jeton) dans zap-console.log.
 docker run --rm --network "$NET" \
-  -e TARGET="$TARGET" -e DOCVAULT_TOKEN="$TOKEN" -e DOC_ID="$DOC_ID" \
+  -e TARGET="$TARGET" -e DOC_ID="$DOC_ID" \
+  -e ZAP_AUTH_HEADER_VALUE="Bearer $TOKEN" -e ZAP_AUTH_HEADER_SITE="${TARGET#*://}" \
   -v "$HOSTDIR:/zap/wrk:rw" \
   "$ZAP_IMAGE" zap.sh -cmd -addonupdate -addoninstall ascanrulesBeta -autorun /zap/wrk/docvault-plan.yaml 2>&1 \
   | grep -v -i 'bearer' | tee "$OUT/zap-console.log" || true
@@ -58,10 +59,19 @@ echo "--- Avertissements et erreurs du plan (vide = aucun) ---"
 grep -i -E 'warn|error|unexpected|response code' "$OUT/zap-console.log" | grep -v -i 'bearer' | tail -15 || true
 rm -f "$OUT/docvault-plan.yaml"
 
+# Un scan non authentifié ne prouve rien : si ZAP a reçu 401 là où le plan attend 200, on échoue.
+if grep -q 'Expected : 200 Received : 401' "$OUT/zap-console.log"; then
+  AUTH_KO=1
+  echo "ÉCHEC : ZAP a reçu 401 avec le jeton -> le scan n'était PAS authentifié."
+fi
+
 echo "==> 3/4 Déconnexion du compte de test (le jeton devient inutilisable)"
 curl -s -o /dev/null -X POST "$A/auth/logout" -H "Authorization: Bearer $TOKEN" || true
 
 echo "==> 4/4 Résultat"
 [ -s "$OUT/out/zap-report.json" ] || { echo "Pas de rapport produit."; exit 1; }
-node zap/resume.mjs "$OUT/out/zap-report.json" --fail-on "$FAIL_ON"
+RC=0
+node zap/resume.mjs "$OUT/out/zap-report.json" --fail-on "$FAIL_ON" || RC=$?
 echo "Rapport complet : $OUT/out/zap-report.html"
+[ -z "${AUTH_KO:-}" ] || { echo "Le scan n'était pas authentifié : résultat non valable."; exit 1; }
+exit "$RC"
