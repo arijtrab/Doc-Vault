@@ -44,14 +44,15 @@ echo "contrôle du jeton : GET /api/v1/auth/me -> $ME (attendu 200)"
 
 echo "==> 2/4 Scan ZAP authentifié ($TARGET, réseau $NET) — 10 à 20 min"
 mkdir -p "$OUT/out"
-cp zap/docvault-plan.yaml "$OUT/"
+# Copie temporaire du plan avec le jeton (jeton jetable, compte déconnecté à la fin) ; supprimée après.
+sed "/Authorization:/ s|__DOCVAULT_AUTH__|Bearer $TOKEN|" zap/docvault-plan.yaml > "$OUT/docvault-plan.yaml"
+trap 'rm -f "$OUT/docvault-plan.yaml"' EXIT
 chmod -R a+rwX "$OUT" 2>/dev/null || true
 HOSTDIR=$(cd "$OUT" && (pwd -W 2>/dev/null || pwd))
 # -addoninstall ascanrulesBeta : règles actives "beta" de ZAP, dont CORS (40040) et SQLite (40024),
 # absentes de l'image par défaut. La sortie console est gardée (sans jeton) dans zap-console.log.
 docker run --rm --network "$NET" \
-  -e TARGET="$TARGET" -e DOC_ID="$DOC_ID" -e DOCVAULT_AUTH="Bearer $TOKEN" \
-  -e ZAP_AUTH_HEADER_VALUE="Bearer $TOKEN" -e ZAP_AUTH_HEADER_SITE="${TARGET#*://}" \
+  -e TARGET="$TARGET" -e DOC_ID="$DOC_ID" \
   -v "$HOSTDIR:/zap/wrk:rw" \
   "$ZAP_IMAGE" zap.sh -cmd -addonupdate -addoninstall ascanrulesBeta -autorun /zap/wrk/docvault-plan.yaml 2>&1 \
   | grep -v -i 'bearer' | tee "$OUT/zap-console.log" || true
