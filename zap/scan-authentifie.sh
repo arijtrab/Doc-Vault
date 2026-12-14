@@ -50,7 +50,7 @@ HOSTDIR=$(cd "$OUT" && (pwd -W 2>/dev/null || pwd))
 # -addoninstall ascanrulesBeta : règles actives "beta" de ZAP, dont CORS (40040) et SQLite (40024),
 # absentes de l'image par défaut. La sortie console est gardée (sans jeton) dans zap-console.log.
 docker run --rm --network "$NET" \
-  -e TARGET="$TARGET" -e DOC_ID="$DOC_ID" \
+  -e TARGET="$TARGET" -e DOC_ID="$DOC_ID" -e DOCVAULT_AUTH="Bearer $TOKEN" \
   -e ZAP_AUTH_HEADER_VALUE="Bearer $TOKEN" -e ZAP_AUTH_HEADER_SITE="${TARGET#*://}" \
   -v "$HOSTDIR:/zap/wrk:rw" \
   "$ZAP_IMAGE" zap.sh -cmd -addonupdate -addoninstall ascanrulesBeta -autorun /zap/wrk/docvault-plan.yaml 2>&1 \

@@ -1,6 +1,6 @@
 # 4.6 : scan dynamique AUTHENTIFIÉ de DocVault avec le framework d'automatisation de ZAP.
 # Lancé par zap/scan-authentifie.sh (local) et par la CI après le déploiement.
-# Variables fournies par le script : TARGET (URL de l'instance), ZAP_AUTH_HEADER_VALUE (jeton d'un
+# Variables fournies par le script : TARGET (URL de l'instance), DOCVAULT_AUTH (jeton d'un
 # compte de test jetable), DOC_ID (document de test). Aucune valeur n'est écrite dans ce fichier.
 env:
   contexts:
@@ -22,10 +22,11 @@ env:
     progressToStdout: true
 
 jobs:
-  # Authentification : l'en-tête "Authorization: Bearer <jeton>" est ajouté par ZAP lui-même, à
-  # TOUTES ses requêtes vers la cible, grâce aux variables ZAP_AUTH_HEADER_VALUE et
-  # ZAP_AUTH_HEADER_SITE passées au conteneur (voir zap/scan-authentifie.sh).
-  # (Une règle "replacer" a d'abord été essayée : en CI, les requêtes de ZAP recevaient 401.)
+  # Authentification : chaque requête de l'API ci-dessous porte "Authorization: ${DOCVAULT_AUTH}"
+  # (= "Bearer <jeton>", fourni par le script). Le scan actif réutilise ces requêtes, en-têtes
+  # compris, comme base de ses attaques : elles sont donc authentifiées.
+  # Historique (CI du 14/12) : une règle "replacer", puis ZAP_AUTH_HEADER_VALUE, n'ajoutaient pas
+  # l'en-tête aux requêtes du plan (401 reçu) ; d'où cette méthode explicite.
 
   # Point d'entrée de l'API : ZAP ne peut pas la découvrir en explorant une application React,
   # on lui donne donc les routes à tester (lecture uniquement).
@@ -33,6 +34,8 @@ jobs:
     requests:
       # Preuve que le scan est AUTHENTIFIÉ : sans jeton, /auth/me répond 401 ; le script fait alors échouer le job.
       - url: ${TARGET}/api/v1/auth/me
+        headers:
+          - "Authorization:${DOCVAULT_AUTH}"
         method: GET
         responseCode: 200
       - url: ${TARGET}/
@@ -43,16 +46,26 @@ jobs:
       # du type  zap' AND 1=1 --  renvoie alors le document, et  zap' AND 1=2 --  ne renvoie rien.
       # Avec un mot au milieu du titre, les deux réponses seraient vides et ZAP ne verrait rien.
       - url: ${TARGET}/api/v1/documents?query=zap
+        headers:
+          - "Authorization:${DOCVAULT_AUTH}"
         method: GET
         responseCode: 200
       - url: ${TARGET}/api/v1/documents?category=Operations&query=zap
+        headers:
+          - "Authorization:${DOCVAULT_AUTH}"
         method: GET
       - url: ${TARGET}/api/v1/documents/${DOC_ID}
+        headers:
+          - "Authorization:${DOCVAULT_AUTH}"
         method: GET
         responseCode: 200
       - url: ${TARGET}/api/v1/documents/${DOC_ID}/comments
+        headers:
+          - "Authorization:${DOCVAULT_AUTH}"
         method: GET
       - url: ${TARGET}/api/v1/documents/trash
+        headers:
+          - "Authorization:${DOCVAULT_AUTH}"
         method: GET
 
   - type: spider
