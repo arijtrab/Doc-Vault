@@ -11,7 +11,7 @@
     "migrate:encryption": "tsx security/migrateEncryption.ts",
     "dev:full": "npm run dev",
     "build": "vite build",
-    "test": "node --import tsx --test tests/team-sharing.test.mjs",
+    "test": "node --import tsx --test tests/team-sharing.test.mjs tests/observability.test.mjs",
     "preview": "vite preview",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "lint": "tsc --noEmit -p frontend/tsconfig.json && tsc --noEmit -p backend/tsconfig.json"

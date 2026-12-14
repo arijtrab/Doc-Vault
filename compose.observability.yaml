@@ -1,0 +1,82 @@
+# 4.7 — Pile d'observabilité, à lancer EN PLUS de compose.yaml :
+#
+#   mkdir -p secrets && openssl rand -base64 24 > secrets/grafana_admin_password
+#   docker compose -f compose.yaml -f compose.observability.yaml up --build -d
+#
+#   Prometheus : http://127.0.0.1:9090  (onglet Alerts)
+#   Grafana    : http://127.0.0.1:3000  (utilisateur admin, mot de passe : secrets/grafana_admin_password)
+#
+# Les deux interfaces ne sont publiées que sur 127.0.0.1. Le backend n'est toujours pas publié :
+# Prometheus lit /metrics par le réseau interne de Compose.
+# Épinglage par empreinte (règle de l'équipe) : remplacer chaque tag par son @sha256 obtenu avec
+#   docker buildx imagetools inspect <image:tag> --format '{{json .Manifest.Digest}}'
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.listen-address=:9090
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      backend:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 128
+    cpus: 0.5
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Mot de passe lu depuis un fichier monté (même principe que la clé maîtresse en 4.4).
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/docvault-securite.json
+    secrets:
+      - grafana_admin_password
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 256
+    cpus: 0.5
+
+secrets:
+  grafana_admin_password:
+    file: ./secrets/grafana_admin_password
+
+volumes:
+  prometheus-data:
+  grafana-data:

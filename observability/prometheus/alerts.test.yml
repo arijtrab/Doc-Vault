@@ -1,0 +1,90 @@
+# 4.7 — Tests unitaires des règles d'alerte : `promtool test rules observability/prometheus/alerts.test.yml`
+rule_files:
+  - alerts.yml
+evaluation_interval: 15s
+
+tests:
+  # Force brute : 5 échecs de connexion en une minute, puis un blocage 429.
+  - interval: 15s
+    input_series:
+      - series: 'docvault_auth_login_failures_total{job="docvault-backend",instance="backend:3001"}'
+        values: '0 1 3 5 5 5 5 5 5 5 5 5 5 5 5 5'
+      - series: 'docvault_auth_login_blocked_total{job="docvault-backend",instance="backend:3001"}'
+        values: '0 0 0 0 1 2 2 2 2 2 2 2 2 2 2 2'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DocVaultForceBrute
+        exp_alerts:
+          - exp_labels: {severity: critical, attack: brute_force, job: docvault-backend, instance: "backend:3001"}
+            exp_annotations:
+              summary: "Force brute sur la connexion DocVault"
+              description: "5 événement(s) d'échec ou de blocage de connexion en 2 minutes."
+              runbook: "INCIDENT-RESPONSE.md#scenario-a--force-brute-sur-la-connexion"
+      - eval_time: 4m   # attaque terminée depuis plus de 2 minutes : l'alerte retombe
+        alertname: DocVaultForceBrute
+        exp_alerts: []
+
+  # Utilisateur distrait : 2 échecs puis succès -> aucune alerte (pas de faux positif).
+  - interval: 15s
+    input_series:
+      - series: 'docvault_auth_login_failures_total{job="docvault-backend",instance="backend:3001"}'
+        values: '0 1 2 2 2 2 2 2'
+      - series: 'docvault_auth_login_blocked_total{job="docvault-backend",instance="backend:3001"}'
+        values: '0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DocVaultForceBrute
+        exp_alerts: []
+
+  # Injection SQL : une seule tentative suffit (charge utile DV-06).
+  - interval: 15s
+    input_series:
+      - series: 'docvault_security_injection_attempts_total{job="docvault-backend",instance="backend:3001",type="sqli"}'
+        values: '0 0 1 1 1 1 1'
+      - series: 'docvault_security_injection_attempts_total{job="docvault-backend",instance="backend:3001",type="xss"}'
+        values: '0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DocVaultInjectionSQL
+        exp_alerts:
+          - exp_labels: {severity: critical, attack: sql_injection, job: docvault-backend, instance: "backend:3001", type: sqli}
+            exp_annotations:
+              summary: "Tentative d'injection SQL détectée"
+              description: "1 entrée(s) correspondant à une signature d'injection SQL en 5 minutes."
+              runbook: "INCIDENT-RESPONSE.md#scenario-b--injection-sql"
+      - eval_time: 1m
+        alertname: DocVaultInjectionXSS
+        exp_alerts: []
+
+  # Énumération : 12 refus 403 en une minute.
+  - interval: 15s
+    input_series:
+      - series: 'docvault_access_denied_total{job="docvault-backend",instance="backend:3001"}'
+        values: '0 4 8 12 12 12'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DocVaultAccesRefusesEnSerie
+        exp_alerts:
+          - exp_labels: {severity: warning, attack: access_enumeration, job: docvault-backend, instance: "backend:3001"}
+            exp_annotations:
+              summary: "Série d'accès refusés (énumération de documents)"
+              description: "12 réponses 403 en 2 minutes."
+              runbook: "INCIDENT-RESPONSE.md#scenario-c--série-daccès-refusés"
+
+  # Backend injoignable pendant plus d'une minute.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="docvault-backend",instance="backend:3001"}'
+        values: '1 1 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: DocVaultBackendInjoignable
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: DocVaultBackendInjoignable
+        exp_alerts:
+          - exp_labels: {severity: critical, attack: none, job: docvault-backend, instance: "backend:3001"}
+            exp_annotations:
+              summary: "Le backend DocVault ne répond plus à la collecte"
+              description: "Prometheus n'arrive plus à lire /metrics depuis 1 minute (panne ou déni de service)."
+              runbook: "INCIDENT-RESPONSE.md#rétablir"
