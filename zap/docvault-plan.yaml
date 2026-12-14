@@ -1,0 +1,104 @@
+# 4.6 : scan dynamique AUTHENTIFIÉ de DocVault avec le framework d'automatisation de ZAP.
+# Lancé par zap/scan-authentifie.sh (local) et par la CI après le déploiement.
+# Variables fournies par le script : TARGET (URL de l'instance), __DOCVAULT_AUTH__ (jeton d'un
+# compte de test jetable), DOC_ID (document de test). Aucune valeur n'est écrite dans ce fichier.
+env:
+  contexts:
+    - name: docvault
+      urls:
+        - ${TARGET}
+      includePaths:
+        - ${TARGET}.*
+      excludePaths:
+        # Pas d'attaque sur l'authentification : la limitation à 5 échecs (DV-04 corrigée)
+        # bloquerait le scan, et on ne veut pas déconnecter le compte de test.
+        - ${TARGET}/api/v1/auth/.*
+        # Pas de requêtes destructrices pendant le scan actif.
+        - .*/permanent.*
+        - .*/batch-delete.*
+  parameters:
+    failOnError: true
+    failOnWarning: false  # les avertissements (dont un code de réponse inattendu) sont affichés par le script
+    progressToStdout: true
+
+jobs:
+  # Authentification : chaque requête de l'API ci-dessous porte "Authorization: Bearer <jeton>".
+  # __DOCVAULT_AUTH__ est remplacé par le script dans une COPIE temporaire du plan (supprimée après
+  # le scan) : ZAP ne substitue pas les variables dans les en-têtes. Le scan actif réutilise ces requêtes, en-têtes
+  # compris, comme base de ses attaques : elles sont donc authentifiées.
+  # Historique (CI du 14/12) : "replacer", ZAP_AUTH_HEADER_VALUE puis ${VARIABLE} dans les en-têtes
+  # donnaient tous 401 ; le contrôle /auth/me (responseCode 200) l'a détecté à chaque fois.
+
+  # Point d'entrée de l'API : ZAP ne peut pas la découvrir en explorant une application React,
+  # on lui donne donc les routes à tester (lecture uniquement).
+  - type: requestor
+    requests:
+      # Preuve que le scan est AUTHENTIFIÉ : sans jeton, /auth/me répond 401 ; le script fait alors échouer le job.
+      - url: ${TARGET}/api/v1/auth/me
+        headers:
+          - "Authorization:__DOCVAULT_AUTH__"
+        method: GET
+        responseCode: 200
+      - url: ${TARGET}/
+        method: GET
+      - url: ${TARGET}/api/health
+        method: GET
+      # "zap" termine le titre du document de test ("Rapport ZAP") : une injection booléenne
+      # du type  zap' AND 1=1 --  renvoie alors le document, et  zap' AND 1=2 --  ne renvoie rien.
+      # Avec un mot au milieu du titre, les deux réponses seraient vides et ZAP ne verrait rien.
+      - url: ${TARGET}/api/v1/documents?query=zap
+        headers:
+          - "Authorization:__DOCVAULT_AUTH__"
+        method: GET
+        responseCode: 200
+      - url: ${TARGET}/api/v1/documents?category=Operations&query=zap
+        headers:
+          - "Authorization:__DOCVAULT_AUTH__"
+        method: GET
+      - url: ${TARGET}/api/v1/documents/${DOC_ID}
+        headers:
+          - "Authorization:__DOCVAULT_AUTH__"
+        method: GET
+        responseCode: 200
+      - url: ${TARGET}/api/v1/documents/${DOC_ID}/comments
+        headers:
+          - "Authorization:__DOCVAULT_AUTH__"
+        method: GET
+      - url: ${TARGET}/api/v1/documents/trash
+        headers:
+          - "Authorization:__DOCVAULT_AUTH__"
+        method: GET
+
+  - type: spider
+    parameters:
+      context: docvault
+      maxDuration: 2
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  - type: activeScan
+    parameters:
+      context: docvault
+      maxScanDurationInMins: 15
+      maxRuleDurationInMins: 4
+      threadPerHost: 2
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk/out
+      reportFile: zap-report.json
+    risks: [high, medium, low, info]
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk/out
+      reportFile: zap-report.html
+      reportTitle: DocVault - scan ZAP authentifié
+    risks: [high, medium, low, info]

@@ -419,7 +419,7 @@ export const MyDocumentsPage: React.FC = () => {
                     onClick={() => setPreviewDoc(doc)}
                     className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 text-left line-clamp-2 leading-snug"
                   >
-                    <span dangerouslySetInnerHTML={{ __html: doc.title }} />
+                    <span>{doc.title}</span>
                   </button>
 
                   {doc.description && (
@@ -581,7 +581,7 @@ export const MyDocumentsPage: React.FC = () => {
                               onClick={() => setPreviewDoc(doc)}
                               className="font-medium text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 truncate block text-left"
                             >
-                              <span dangerouslySetInnerHTML={{ __html: doc.title }} />
+                              <span>{doc.title}</span>
                             </button>
                             <span className="text-[11px] text-slate-400 font-mono truncate block">
                               {doc.originalFileName}

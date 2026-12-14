@@ -24,7 +24,17 @@ if (!['127.0.0.1', '::1', 'localhost'].includes(HOST) && !(containerLab && HOST 
 }
 
 // INTENTIONAL LAB FLAWS: unrestricted CORS and omitted security response headers.
-app.use(cors({ origin: true, credentials: true }));
+// DV-09 : n'autoriser que des origines connues (liste blanche) au lieu de refléter toute origine.
+const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || 'http://127.0.0.1:8080,http://localhost:8080')
+  .split(',').map((o) => o.trim()).filter(Boolean);
+app.use(cors({
+  origin(origin, cb) {
+    // Pas d'en-tête Origin (même origine, curl, appli mobile) : autorisé. Sinon, seulement la liste blanche.
+    if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+    return cb(null, false);
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: '70mb' }));
 app.use(express.urlencoded({ extended: true }));
 // 4.7: correlation id + JSON access log + security events + metrics (observes the routes, does not change them).

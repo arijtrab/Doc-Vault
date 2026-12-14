@@ -12,6 +12,7 @@
 | 3 | Dépendances | Trivy `0.76.2` (`fs`) | `package-lock.json`, `docker/backend-runtime/package-lock.json`, `bun.lock`, dépendances de dev incluses | CVE **HIGH ou CRITICAL** avec **correctif disponible** | Une CVE corrigible ne demande qu'une mise à jour : la bloquer ne paralyse pas l'équipe. Les dépendances de dev sont incluses car React et Vite finissent dans le bundle servi aux navigateurs. |
 | 4 | IaC | Trivy `0.76.2` (`config`) | Dockerfiles, puis manifestes Kubernetes (4.5) | mauvaise configuration **HIGH ou CRITICAL** | Ces niveaux couvrent l'exécution en root, les secrets dans les build-args/ENV, les privilèges excessifs : exactement ce que 4.1 et 4.5 interdisent. |
 | 5 | Images | Trivy `0.76.2` (`image`, vuln + secret) | Images backend et frontend construites dans le job | CVE **HIGH ou CRITICAL** avec **correctif disponible**, ou **un secret** dans l'image | Même logique que le contrôle 3, appliquée au système d'exploitation de l'image. |
+| 6 | DAST (4.6) | OWASP ZAP `stable` (framework d'automatisation, règles actives release + beta, version affichée dans le journal du job) | Instance déployée par Compose dans le job, scannée **authentifiée** (compte jetable, jeton `Bearer`) | au moins une alerte de risque **High** | High correspond aux failles exploitables confirmées par une requête réelle (injection SQL, CORS reflétant toute origine avec credentials). Les alertes Medium/Low (en-têtes, SRI) sont souvent liées à l'hébergement : elles restent dans le rapport et sont traitées comme DV-10, sans bloquer. |
 
 ### Pourquoi HIGH et pas seulement CRITICAL
 
@@ -20,6 +21,10 @@ Le 27/11/2026, l'image frontend contenait 6 CVE **HIGH** dans `libxml2`, dont pl
 ### Pourquoi ignorer les CVE sans correctif (`--ignore-unfixed`)
 
 Bloquer sur une CVE sans correctif arrêterait le pipeline sans qu'aucune action de l'équipe ne puisse le débloquer. Ces CVE ne sont pas oubliées : elles sont listées sans filtre dans un scan complet hebdomadaire et réexaminées (voir § 4).
+
+### Pourquoi le DAST tourne après les images
+
+Le cahier des charges impose un test dynamique contre une instance vivante. Le job `dast` attend donc la fin du job `image`, déploie l'application dans le runner (environnement dédié, détruit à la fin du job), puis lance ZAP. Une image refusée par Trivy n'est jamais déployée ni scannée.
 
 ## 2. Exceptions tolérées
 
@@ -38,6 +43,8 @@ Une exception n'est acceptée que si **les quatre conditions** sont remplies :
 | Secrets | **aucune exception** pour un vrai secret. Un faux positif avéré peut être ajouté à `.gitleaksignore` (empreinte) après vérification par deux membres. | — |
 
 **Exception en cours :** `libxml2` dans l'image frontend — l'image de base `nginx-unprivileged:1.30.8-alpine3.24` n'est pas encore republiée avec le correctif. Mesure appliquée : `apk upgrade --no-cache libxml2` dans `Dockerfile.frontend`. Échéance : retirer cette ligne et épingler le nouveau digest dès la publication de l'image corrigée, au plus tard le 27/12/2026.
+
+**Exception ajoutée le 13/12/2026 :** OpenSSL 3.5.9 (`libcrypto3`, `libssl3`, CVE-2026-107494 et CVE-2026-124709) et BusyBox 1.37.0-r31 (`busybox`, `busybox-binsh`, `ssl_client`, CVE-2026-140044) dans la même image de base, corrigés en 3.5.10-r0 et 1.37.0-r32. Même mesure : ces paquets sont ajoutés à la ligne `apk upgrade` de `Dockerfile.frontend`, même échéance. Côté backend, aucune exception : le digest de `gcr.io/distroless/nodejs22-debian13:nonroot` a été remplacé par une version reconstruite (glibc 2.41-12+deb13u6, OpenSSL 3.5.10), vérifiée par Trivy en local (0 HIGH/CRITICAL).
 
 ## 3. Failles volontaires du laboratoire
 
